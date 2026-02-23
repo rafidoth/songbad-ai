@@ -7,7 +7,6 @@ import type { GoogleGenerativeAIProviderMetadata } from '@ai-sdk/google';
 import puppeteer, { Browser, Page } from 'puppeteer';
 
 
-
 const askGemini = async (prompt: string) => {
     try {
         const { text, sources, providerMetadata } = await generateText({
@@ -34,18 +33,11 @@ const askGemini = async (prompt: string) => {
 }
 
 
-
 const subTopics = ["bangladesh", "politics", "business"]
 const scrapedLinks = new Set<string>()
 
-const scrapeProthomAlo = async (targetSubtopic: string) => {
-    const browser: Browser = await puppeteer.launch({ headless: true });
-    const page: Page = await browser.newPage();
-    const baseLink = "https://www.prothomalo.com";
-
-    await page.goto(`${baseLink}/${targetSubtopic}`, { waitUntil: 'networkidle2', timeout: 60000 });
-
-    await page.evaluate(async (): Promise<void> => {
+async function scrollToBottomFn(page: Page): Promise<void> {
+    await page.evaluate(async () => {
         await new Promise<void>(resolve => {
             let totalHeight = 0;
             const distance = 300;
@@ -59,10 +51,21 @@ const scrapeProthomAlo = async (targetSubtopic: string) => {
             }, 200);
         });
     });
+}
 
-    await new Promise(r => setTimeout(r, 2000));
+const isValidProthomAloArticleLink = (href: string): boolean => {
+    const url = new URL(href);
+    const segments = url.pathname.split('/').filter(Boolean);
+    if (segments.length < 2) return false;
+
+    const lastSegment = segments[segments.length - 1];
+    return /^[a-z0-9]+$/.test(lastSegment) &&
+        /[0-9]/.test(lastSegment) &&
+        lastSegment.length == 10;
+};
 
 
+async function collectAllLinks(page: Page): Promise<string[]> {
     const links: string[] = await page.evaluate((topics: string[]): string[] => {
         const anchors = document.querySelectorAll<HTMLAnchorElement>('a[href]');
         const result: string[] = [];
@@ -74,26 +77,38 @@ const scrapeProthomAlo = async (targetSubtopic: string) => {
         });
         return result;
     }, subTopics);
+    return links;
+}
 
+const scrapeProthomAlo = async (targetSubtopic: string) => {
+    const browser: Browser = await puppeteer.launch({ headless: true });
+    const page: Page = await browser.newPage();
+    const baseLink = "https://www.prothomalo.com";
+
+    await page.goto(`${baseLink}/${targetSubtopic}`, { waitUntil: 'networkidle2', timeout: 60000 });
+    await scrollToBottomFn(page)
+    await new Promise(r => setTimeout(r, 2000));
+
+    const links = await collectAllLinks(page)
     links.forEach(link => {
-        scrapedLinks.add(link)
+        if (isValidProthomAloArticleLink(link)) {
+            scrapedLinks.add(link)
+        }
     })
 
     console.log(scrapedLinks);
-    console.log('Total:', links.length);
-
+    console.log(`${targetSubtopic}-total:`, links.length);
     await browser.close();
 };
 
 
-
 async function main() {
-    subTopics.forEach(async (st) => {
-        console.log("Started scraping : ", st)
-        await scrapeProthomAlo(st)
-    })
+    await Promise.all(
+        subTopics.map(async (st) => {
+            console.log("Started scraping:", st)
+            await scrapeProthomAlo(st)
+        })
+    )
 }
-
-
 
 main().catch(console.error);
